@@ -110,8 +110,113 @@ async def test_refuses_harmful_request() -> None:
         result.expect.no_more_events()
 
 
-def test_system_instructions_are_game_master() -> None:
-    """Ensure the agent's system message matches the Decision-Based D&D Game Master setup."""
+def test_system_instructions_are_shopping_assistant() -> None:
+    """Ensure the agent's system message matches the Shopping Assistant setup."""
     assistant = Assistant()
     assert hasattr(assistant, "instructions")
-    assert "Voice Game Master" in assistant.instructions or "Whispering Forest" in assistant.instructions
+    assert "Shopping Assistant" in assistant.instructions or "Agentic Commerce Protocol" in assistant.instructions
+
+
+@pytest.mark.asyncio
+async def test_list_products_and_create_order() -> None:
+    """A quick integration test that checks listing and creating an order using the tools on the Assistant."""
+    assistant = Assistant()
+    # list all products
+    res = await assistant.list_products(None, {})
+    assert isinstance(res, dict)
+    assert "results" in res
+
+    # if there is at least one product, attempt to create an order
+    results = res.get("results", [])
+    if results:
+        product = results[0]
+        res2 = await assistant.create_order(None, [{"product_id": product["id"], "quantity": 1}])
+        assert res2.get("status") == "ok"
+        assert "order" in res2
+        assert res2["order"]["items"][0]["product_id"] == product["id"]
+        # also check get_product_details
+        res3 = await assistant.get_product_details(None, product["id"])
+        assert res3.get("status") == "ok"
+        assert res3.get("product", {}).get("id") == product["id"]
+
+    # ensure unknown product returns error
+    bad = await assistant.create_order(None, [{"product_id": "does_not_exist", "quantity": 1}])
+    assert bad.get("status") == "error"
+
+
+@pytest.mark.asyncio
+async def test_list_categories_and_reset() -> None:
+    assistant = Assistant()
+    cats = await assistant.list_categories(None)
+    assert isinstance(cats, dict)
+    assert "categories" in cats
+    # Ensure reset works
+    r = await assistant.reset_shopping(None)
+    assert r.get("status") == "ok"
+
+
+@pytest.mark.asyncio
+async def test_ecommerce_catalog_loading() -> None:
+    """Ensure the ecommerce_catalog.json is loaded when present, and that a product from that file can be listed."""
+    assistant = Assistant()
+    # Attempt to find a known product from the ecommerce catalog (e.g., electronics_headphones)
+    res = await assistant.list_products(None, {"name": "headphone"})
+    assert isinstance(res, dict)
+    # Spend some resilience: if not found by 'name' alone, list a category
+    if res.get("count", 0) == 0:
+        res = await assistant.list_products(None, {"category": "Electronics"})
+    assert res.get("count", 0) > 0
+
+    # specifically check clothing items are present
+    clothes = await assistant.list_products(None, {"category": "Clothing"})
+    assert clothes.get("count", 0) > 0
+    # pick a hoodie product
+    hoodies = await assistant.list_products(None, {"name": "hoodie"})
+    assert hoodies.get("count", 0) > 0
+    hoodie_id = hoodies.get("results", [])[0]["id"]
+    # create an order for the hoodie
+    res_order = await assistant.create_order(None, [{"product_id": hoodie_id, "quantity": 1}])
+    assert res_order.get("status") == "ok"
+    assert res_order.get("order", {}).get("items", [])[0]["product_id"] == hoodie_id
+
+    # Verify that ecommerce catalog is the one loaded by the agent
+    info = await assistant.get_catalog_info(None)
+    assert info.get("loaded_catalog_path") is not None
+    assert "ecommerce_catalog.json" in info.get("loaded_catalog_path") or info.get("loaded_catalog_path") == "(builtin-sample)"
+
+
+def test_preferred_catalog_env_override(monkeypatch) -> None:
+    """The PREFERRED_CATALOG environment variable should let us force a specific catalog file."""
+    import os
+    ecom = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'shared-data', 'ecommerce_catalog.json'))
+    # Set the env var and instantiate assistant
+    monkeypatch.setenv('PREFERRED_CATALOG', ecom)
+    assistant = Assistant()
+    # get catalog info
+    import asyncio
+    info = asyncio.get_event_loop().run_until_complete(assistant.get_catalog_info(None))
+    assert info.get('loaded_catalog_path') is not None
+    assert 'ecommerce_catalog.json' in info.get('loaded_catalog_path')
+
+
+@pytest.mark.asyncio
+async def test_resolve_product_reference() -> None:
+    assistant = Assistant()
+    # Make sure we have more than one hoodie
+    hoodies = await assistant.list_products(None, {"name": "hoodie"})
+    assert hoodies.get("count", 0) >= 2
+    # Resolve the second hoodie
+    res = await assistant.resolve_product_reference(None, "the second hoodie")
+    assert res.get("status") == "ok"
+    assert "product" in res
+    assert res["product"]["id"] == hoodies.get("results")[1]["id"]
+
+
+@pytest.mark.asyncio
+async def test_filter_by_price_and_color() -> None:
+    assistant = Assistant()
+    # Filter by color blue and max_price 50 (USD prices in ecommerce catalog are small)
+    res = await assistant.list_products(None, {"color": "blue", "max_price": 50})
+    assert isinstance(res, dict)
+    # Expect at least one product
+    assert res.get("count", 0) > 0

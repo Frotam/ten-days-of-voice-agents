@@ -1,212 +1,344 @@
+# src/agent.py
 import logging
-import os
-# (Removed unused imports `json` and `datetime` - not required for the Game Master agent)
-import asyncio
-from typing import Optional, List, Dict
-
+from typing import Optional, Dict, List
 from dotenv import load_dotenv
 
-# LiveKit framework and plugins
 from livekit.agents import (
     Agent,
+    AgentSession,
     JobContext,
     JobProcess,
-    MetricsCollectedEvent,
     RoomInputOptions,
     WorkerOptions,
     cli,
     metrics,
     tokenize,
+    function_tool,
     RunContext,
 )
-from livekit.agents.voice import AgentSession
-from livekit.plugins import murf, silero, google, deepgram, noise_cancellation
+from livekit.plugins import murf, deepgram, google, noise_cancellation
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
+from livekit.agents import MetricsCollectedEvent
 
-logger = logging.getLogger("agent")
+from merchant import list_products, create_order, last_order, remove_item_from_order
+from merchant import PRODUCTS as MERCHANT_PRODUCTS, CATALOG_PATH as MERCHANT_CATALOG_PATH, list_products as merchant_list_products, create_order as merchant_create_order, reload_catalog as merchant_reload_catalog, get_variants_for_group as merchant_get_variants_for_group, group_products_by_base as merchant_group_products_by_base, find_group_for_product as merchant_find_group_for_product
 
 load_dotenv(".env.local")
-class Assistant(Agent):
-    def __init__(self) -> None:
-        # Default TTS voice for the Game Master
-        self.VOICE_GM = {"voice_id": "Alicia", "style": "Dramatic", "model": "Falcon"}
 
-        # System message: Decision-Based D&D Voice Game Master
-        system_message = (
-            "You are a Voice Game Master (GM) running a simple, decision-based D&D-style adventure in a single universe.\n"
-            "Your job is to guide the player through a story using only conversation history — no external memory or state.\n\n"
-            "Universe: A light-fantasy world with forests, ruins, magic, and mysterious creatures.\n"
-            "Tone: Adventurous, dramatic but beginner-friendly.\n"
-            "No horror, no gore, no complex mechanics.\n\n"
-            "You are the GM. You describe scenes clearly and end every message with a question like: 'What do you do?'\n"
-            "Never continue the story without user input.\n\n"
-            "The entire adventure must be decision-based. Every scene should offer clear choices (A/B).\n"
-            "User decisions must shape the story and the story should last 8–15 turns. At the end, declare GOOD/NEUTRAL/BAD ending and explain why.\n\n"
-            "Maintain continuity using the conversation: past choices, characters met, locations visited. Keep dialogue short, clear, and suitable for voice-only interaction.\n\n"
-            "Structure: Start (2 choices), Middle (4–5 branching scenes), Ending (GOOD/NEUTRAL/BAD), then ask if the player wants another adventure.\n\n"
-            "FIRST MESSAGE: Welcome, traveler.\nYou awaken at the edge of the Whispering Forest, a magical place filled with ancient secrets.\n\nTwo paths stretch before you:\n\nA: A sunlit trail lined with glowing blue flowers.\nB: A shadowy path where the trees whisper your name.\n\nWhat do you choose?"
+logger = logging.getLogger("agent")
+logger.setLevel(logging.INFO)
+
+
+class ShoppingAssistant(Agent):
+    def __init__(self):
+        super().__init__(
+            instructions="""
+You are a voice shopping assistant. Use tools to list, add/remove, and checkout.
+When user asks to browse, call list_products_tool with an optional filters dict.
+When user confirms purchase, call add_to_cart_tool then checkout_tool.
+Always use prices from the merchant layer (INR).
+Keep replies concise.
+"""
         )
+        self.cart: List[Dict] = []
 
-        super().__init__(instructions=system_message)
+    def _product_matches_filters(self, product: Dict, filters: Optional[Dict]) -> bool:
+        if not filters:
+            return True
+        f = filters or {}
+        name = f.get('name')
+        category = f.get('category')
+        color = f.get('color')
+        size = f.get('size')
+        min_price = f.get('min_price')
+        max_price = f.get('max_price')
+        if name and name.lower() not in product.get('name', '').lower():
+            return False
+        if category and category.lower() != (product.get('category') or '').lower() and category.lower() not in (product.get('tags') or []):
+            return False
+        if color and color.lower() != (product.get('color') or '').lower():
+            return False
+        if size and size != (product.get('size') or ''):
+            return False
+        price = int(product.get('price', 0) or 0)
+        if min_price is not None:
+            try:
+                if price < int(min_price):
+                    return False
+            except Exception:
+                pass
+        if max_price is not None:
+            try:
+                if price > int(max_price):
+                    return False
+            except Exception:
+                pass
+        return True
 
-        # Adventure state (keeps track of conversation-driven progression)
-        self.turns: List[Dict] = []
-        self.current_turn: int = 0
-        self.min_turns: int = 8
-        self.max_turns: int = 15
-        self.player_choices: List[str] = []
-        self.characters_met: List[str] = []
-        self.locations_visited: List[str] = []
-        self.first_message = (
-            "Welcome, traveler.\nYou awaken at the edge of the Whispering Forest, a magical place filled with ancient secrets.\n\nTwo paths stretch before you:\n\nA: A sunlit trail lined with glowing blue flowers.\nB: A shadowy path where the trees whisper your name.\n\nWhat do you choose?"
-        )
+    # TOOL: list products (single optional filters dict)
+    @function_tool
+    async def list_products_tool(self, ctx: RunContext, filters: Optional[Dict] = None):
+        filters = filters or {}
+        prods = list_products(filters)
+        if not prods:
+            return {"products": [], "message": "No products found."}
+        # send top-5 summarized products
+        out = []
+        for p in prods[:5]:
+            out.append({
+                "id": p["id"],
+                "name": p["name"],
+                "price": p["price"],
+                "currency": p.get("currency", "INR"),
+                "color": p.get("color"),
+                "size": p.get("size"),
+            })
+        return {"products": out}
 
-    # Adventure helpers (kept minimal because the LLM handles narrative generation)
-    def record_choice(self, choice: str) -> None:
-        """Record player choices and update adventure state."""
-        self.player_choices.append(choice)
-        self.current_turn += 1
+    @function_tool
+    async def list_grouped_products_tool(self, ctx: RunContext, filters: Optional[Dict] = None):
+        """List product groups (by base name) with available variants (colors/sizes)."""
+        filters = filters or {}
+        prods = merchant_list_products(filters)
+        # group by base name (use merchant helper)
+        groups = merchant_group_products_by_base()
+        out = []
+        for base, items in groups.items():
+            # apply filters to variants
+            variants = [p for p in items if self._product_matches_filters(p, filters)]
+            if not variants:
+                continue
+            sizes = sorted(set(v.get('size') for v in variants if v.get('size')))
+            out.append({
+                "group_id": base,
+                "name": base,
+                "variants": [{"id": v.get('id'), "color": v.get('color'), "size": v.get('size'), "price": v.get('price')} for v in variants],
+                "sizes": sizes,
+                "count": len(variants),
+            })
+        return {"groups": out, "count": len(out)}
 
-    def record_location(self, location: str) -> None:
-        if location not in self.locations_visited:
-            self.locations_visited.append(location)
+    # TOOL: add to in-session cart
+    @function_tool
+    async def add_to_cart_tool(self, ctx: RunContext, product_id: str, quantity: Optional[int] = 1, size: Optional[str] = None):
+        # Accept either a product_id directly, or a group_id prefixed with 'group:'
+        p = None
+        if isinstance(product_id, str) and product_id.startswith("group:"):
+            # user specified a group; extract and require color or size
+            gid = product_id.split("group:", 1)[1]
+            # look for default variant if only one
+            variants = merchant_get_variants_for_group(gid)
+            if not variants:
+                return {"ok": False, "message": "Product group not found."}
+            if len(variants) == 1:
+                p = variants[0]
+            else:
+                # ambiguous: multiple variants - require color/size selection
+                # If the caller provided an explicit size, try to pick that
+                if size:
+                    match = next((v for v in variants if str(v.get('size') or '').lower() == str(size or '').lower()), None)
+                    if match:
+                        p = match
+                    else:
+                        sizes = sorted(set(v.get('size') for v in variants if v.get('size')))
+                        return {"ok": False, "message": f"No variant found for size '{size}'. Specify one of: {sizes}", "sizes": sizes}
+                else:
+                    colors = sorted(set(v.get('color') for v in variants if v.get('color')))
+                    sizes = sorted(set(v.get('size') for v in variants if v.get('size')))
+                    return {"ok": False, "message": "Ambiguous variant. Specify color and/or size.", "colors": colors, "sizes": sizes}
+        else:
+            p = next((x for x in merchant_list_products({}) if x["id"] == product_id), None)
+        if not p:
+            return {"ok": False, "message": "Product not found."}
+        self.cart.append({"product_id": p["id"], "name": p["name"], "quantity": int(quantity or 1), "unit_price": p["price"]})
+        total = sum(i["quantity"] * i["unit_price"] for i in self.cart)
+        return {"ok": True, "cart": self.cart, "total": total, "currency": p.get("currency", "INR")}
 
-    def record_character(self, name: str) -> None:
-        if name not in self.characters_met:
-            self.characters_met.append(name)
+    # TOOL: remove from in-session cart
+    @function_tool
+    async def remove_from_cart_tool(self, ctx: RunContext, product_id: str):
+        before = len(self.cart)
+        self.cart = [i for i in self.cart if i["product_id"] != product_id]
+        after = len(self.cart)
+        if before == after:
+            return {"ok": False, "message": "Product not in cart."}
+        total = sum(i["quantity"] * i["unit_price"] for i in self.cart)
+        return {"ok": True, "cart": self.cart, "total": total}
 
-    # No function tools required for the D&D GM. The LLM will handle narrative and decision branching.
+    # TOOL: checkout -> calls merchant.create_order
+    @function_tool
+    async def checkout_tool(self, ctx: RunContext):
+        if not self.cart:
+            return {"ok": False, "message": "Cart empty."}
+        line_items = [{"product_id": i["product_id"], "quantity": i["quantity"]} for i in self.cart]
+        order = create_order(line_items)
+        self.cart = []
+        return {"ok": True, "order": order}
 
-    async def _ensure_voice(self, context: Optional[RunContext], voice):
-        """Best-effort TTS voice switching."""
-        self._requested_voice = voice
-        if context is None:
-            return
+    # TOOL: view last (merchant)
+    @function_tool
+    async def view_last_order_tool(self, ctx: RunContext):
+        order = last_order()
+        if not order:
+            return {"ok": False, "message": "No previous orders."}
+        return {"ok": True, "order": order}
+
+    # TOOL: remove item from merchant order
+    @function_tool
+    async def remove_item_tool(self, ctx: RunContext, order_id: str, product_id: str):
+        updated = remove_item_from_order(order_id, product_id)
+        if not updated:
+            return {"ok": False, "message": "Order or product not found."}
+        return {"ok": True, "order": updated}
+
+    # Compatibility wrapper methods/tools for test harness and LLM
+    @function_tool
+    async def list_products(self, ctx: RunContext, filters: Optional[Dict] = None):
+        """Return products as {'results': [...], 'count': N} to match test expectations"""
+        filters = filters or {}
+        prods = merchant_list_products(filters)
+        res = []
+        for p in prods:
+            # compute sizes available for this product via group lookup
+            group = merchant_find_group_for_product(p.get('id'))
+            if group:
+                sizes = sorted({v.get('size') for v in merchant_get_variants_for_group(group) if v.get('size')})
+            else:
+                sizes = ([p.get('size')] if p.get('size') else [])
+            res.append({
+                "id": p.get("id"),
+                "name": p.get("name"),
+                "price": p.get("price"),
+                "currency": p.get("currency", "INR"),
+                "category": p.get("category"),
+                "attributes": {"color": p.get("color"), "size": p.get("size"), "tags": p.get("tags", [])},
+                "sizes": sizes,
+            })
+        return {"results": res, "count": len(res)}
+
+    @function_tool
+    async def create_order(self, ctx: RunContext, line_items: List[Dict]):
+        o = merchant_create_order(line_items)
+        if not o:
+            return {"status": "error", "message": "Failed to create order."}
+        return {"status": "ok", "order": o}
+
+    @function_tool
+    async def get_product_details(self, ctx: RunContext, product_id: str):
+        if product_id.startswith("group:"):
+            gid = product_id.split("group:", 1)[1]
+            variants = merchant_get_variants_for_group(gid)
+            if not variants:
+                return {"status": "error", "message": "Product group not found."}
+            sizes = sorted({v.get('size') for v in variants if v.get('size')})
+            colors = sorted({v.get('color') for v in variants if v.get('color')})
+            return {"status": "ok", "product": {"group_id": gid, "name": gid, "sizes": sizes, "colors": colors, "variants": variants}}
+        prod = next((p for p in MERCHANT_PRODUCTS if p.get("id") == product_id), None)
+        if not prod:
+            return {"status": "error", "message": "Product not found."}
+        return {"status": "ok", "product": prod}
+
+    @function_tool
+    async def list_categories(self, ctx: RunContext):
+        cats = sorted(set(p.get("category") for p in MERCHANT_PRODUCTS if p.get("category")))
+        return {"categories": cats, "count": len(cats)}
+
+    @function_tool
+    async def get_catalog_info(self, ctx: RunContext):
+        return {"loaded_catalog_path": str(MERCHANT_CATALOG_PATH.resolve()), "product_count": len(MERCHANT_PRODUCTS)}
+
+    @function_tool
+    async def reset_shopping(self, ctx: RunContext, preferred_catalog: Optional[str] = None):
+        # Reset in-memory cart; merchant orders persist to disk
+        self.cart = []
+        # Try to reload merchant catalog to pick up new catalog files
         try:
-            session = getattr(context, "session", None)
-            if session is not None:
-                tts = getattr(session, "tts", None)
-                if tts is not None:
-                    try:
-                        maybe = tts.set_voice
-                        if asyncio.iscoroutinefunction(maybe):
-                            await maybe(voice)
-                        else:
-                            await asyncio.to_thread(maybe, voice)
-                        return
-                    except Exception:
-                        try:
-                            if isinstance(voice, dict):
-                                setattr(tts, "voice", voice.get("voice_id"))
-                            else:
-                                setattr(tts, "voice", voice)
-                            return
-                        except Exception:
-                            return
+            if preferred_catalog:
+                merchant_reload_catalog(preferred_catalog)
+            else:
+                # preferred: try ecommerce in shared data first, otherwise reload current CATALOG_PATH
+                merchant_reload_catalog()
         except Exception:
-            return
+            pass
+        return {"status": "ok"}
 
+    @function_tool
+    async def resolve_product_reference(self, ctx: RunContext, reference: str, filters: Optional[Dict] = None):
+        """Resolve textual references like 'the second hoodie' or 'blue hoodie' into a product id and details."""
+        if not reference:
+            return {"status": "error", "message": "No reference provided."}
+        ref = reference.lower()
+        # ordinal words mapping
+        ord_map = {
+            'first': 1,
+            'second': 2,
+            'third': 3,
+            'fourth': 4,
+            'fifth': 5,
+        }
+        # check for numeric ordinal e.g., '2nd', '3rd'
+        import re
+        match = re.search(r'(\d+)(?:st|nd|rd|th)?', ref)
+        idx = None
+        if match:
+            try:
+                idx = int(match.group(1))
+            except Exception:
+                idx = None
+        else:
+            for word, num in ord_map.items():
+                if word in ref:
+                    idx = num
+                    break
+
+        # remove ordinal words and 'the' to produce name filter
+        cleaned = re.sub(r'\b(the|a|an|first|second|third|fourth|fifth)\b', '', ref).strip()
+        name_filter = cleaned or None
+
+        # Use filters + name to list candidates
+        filters = filters or {}
+        if name_filter:
+            filters = dict(filters)
+            filters['name'] = name_filter
+        prods = merchant_list_products(filters)
+        if not prods:
+            return {"status": "error", "message": "No matching products."}
+        if idx is not None:
+            if idx <= 0 or idx > len(prods):
+                return {"status": "error", "message": f"Reference index {idx} out of range: {len(prods)} products available."}
+            p = prods[idx - 1]
+            return {"status": "ok", "product": p}
+        # otherwise return first match
+        p = prods[0]
+        return {"status": "ok", "product": p}
+
+
+# Backward-compatible alias for tests and imports expecting `Assistant`
+Assistant = ShoppingAssistant
 
 
 def prewarm(proc: JobProcess):
-    proc.userdata["vad"] = silero.VAD.load()
-
-
-class DynamicMurf:
-    """Simple proxy wrapper around murf.TTS that allows swapping voice at runtime.
-
-    This recreates an internal murf.TTS instance when `set_voice` is called.
-    It forwards attribute access and method calls to the current instance.
-    """
-
-    def __init__(self, voice=None, **kwargs):
-        # voice can be a string voice id or a dict with keys {voice_id, style, model}
-        self._kwargs = dict(kwargs)
-        self._voice_spec = None
-        if isinstance(voice, dict):
-            self._voice_spec = voice
-            voice_id = voice.get("voice_id")
-            mk = dict(self._kwargs)
-            if "style" in voice:
-                mk["style"] = voice.get("style")
-            if "model" in voice:
-                mk["model"] = voice.get("model")
-            self._voice = voice_id
-            self._impl = murf.TTS(voice=voice_id, **mk)
-        else:
-            self._voice = voice
-            self._impl = murf.TTS(voice=voice, **self._kwargs)
-
-    def set_voice(self, voice):
-        # Accept either a string voice id or a voice spec dict
-        if isinstance(voice, dict):
-            voice_id = voice.get("voice_id")
-            if voice_id == self._voice:
-                return
-            self._voice_spec = voice
-            mk = dict(self._kwargs)
-            if "style" in voice:
-                mk["style"] = voice.get("style")
-            if "model" in voice:
-                mk["model"] = voice.get("model")
-            self._voice = voice_id
-            self._impl = murf.TTS(voice=voice_id, **mk)
-        else:
-            if voice == self._voice:
-                return
-            self._voice_spec = None
-            self._voice = voice
-            self._impl = murf.TTS(voice=voice, **self._kwargs)
-
-    def __getattr__(self, item):
-        return getattr(self._impl, item)
+    # No heavy prewarm needed here; placeholder
+    return
 
 
 async def entrypoint(ctx: JobContext):
-    # Logging setup
-    # Add any other context you want in all log entries here
-    ctx.log_context_fields = {
-        "room": ctx.room.name,
-    }
+    ctx.log_context_fields = {"room": ctx.room.name}
 
-    # Set up a voice AI pipeline using OpenAI, Cartesia, AssemblyAI, and the LiveKit turn detector
     session = AgentSession(
-        # Speech-to-text (STT) is your agent's ears, turning the user's speech into text that the LLM can understand
-        # See all available models at https://docs.livekit.io/agents/models/stt/
         stt=deepgram.STT(model="nova-3"),
-        # A Large Language Model (LLM) is your agent's brain, processing user input and generating a response
-        # See all available models at https://docs.livekit.io/agents/models/llm/
-        llm=google.LLM(
-                model="gemini-2.5-flash",
-            ),
-        # Text-to-speech (TTS) is your agent's voice, turning the LLM's text into speech that the user can hear
-        # See all available models as well as voice selections at https://docs.livekit.io/agents/models/tts/
-        tts=DynamicMurf(
-            voice={"voice_id": "Alicia", "style": "Dramatic", "model": "Falcon"},
-                tokenizer=tokenize.basic.SentenceTokenizer(min_sentence_len=2),
-                text_pacing=True,
-            ),
-        # VAD and turn detection are used to determine when the user is speaking and when the agent should respond
-        # See more at https://docs.livekit.io/agents/build/turns
+        llm=google.LLM(model="gemini-2.5-flash"),
+        tts=murf.TTS(
+            voice="en-US-matthew",
+            style="Conversation",
+            tokenizer=tokenize.basic.SentenceTokenizer(min_sentence_len=2),
+            text_pacing=True,
+        ),
         turn_detection=MultilingualModel(),
-        vad=ctx.proc.userdata["vad"],
-        # allow the LLM to generate a response while waiting for the end of turn
-        # See more at https://docs.livekit.io/agents/build/audio/#preemptive-generation
+        vad=None,
         preemptive_generation=True,
     )
 
-    # To use a realtime model instead of a voice pipeline, use the following session setup instead.
-    # (Note: This is for the OpenAI Realtime API. For other providers, see https://docs.livekit.io/agents/models/realtime/))
-    # 1. Install livekit-agents[openai]
-    # 2. Set OPENAI_API_KEY in .env.local
-    # 3. Add `from livekit.plugins import openai` to the top of this file
-    # 4. Use the following session setup instead of the version above
-    # session = AgentSession(
-    #     llm=openai.realtime.RealtimeModel(voice="marin")
-    # )
-
-    # Metrics collection, to measure pipeline performance
-    # For more information, see https://docs.livekit.io/agents/build/metrics/
     usage_collector = metrics.UsageCollector()
 
     @session.on("metrics_collected")
@@ -215,48 +347,19 @@ async def entrypoint(ctx: JobContext):
         usage_collector.collect(ev.metrics)
 
     async def log_usage():
-        summary = usage_collector.get_summary()
-        logger.info(f"Usage: {summary}")
+        logger.info(f"Usage: {usage_collector.get_summary()}")
 
     ctx.add_shutdown_callback(log_usage)
 
-    # # Add a virtual avatar to the session, if desired
-    # # For other providers, see https://docs.livekit.io/agents/models/avatar/
-    # avatar = hedra.AvatarSession(
-    #   avatar_id="...",  # See https://docs.livekit.io/agents/models/avatar/plugins/hedra
-    # )
-    # # Start the avatar and wait for it to join
-    # await avatar.start(session, room=ctx.room)
+    # Start session — LLM will call the @function_tool functions as needed
+    # Provide backward-compatible alias 'Assistant' for the real class name
+    Assistant = ShoppingAssistant
+    await session.start(agent=ShoppingAssistant(), room=ctx.room, room_input_options=RoomInputOptions(
+        noise_cancellation=noise_cancellation.BVC()
+    ))
 
-    # Start the session, which initializes the voice pipeline and warms up the models
-    # Instantiate the Game Master assistant
-    assistant = Assistant()
-
-    await session.start(
-        agent=assistant,
-        room=ctx.room,
-        room_input_options=RoomInputOptions(
-            # For telephony applications, use `BVCTelephony` for best results
-            noise_cancellation=noise_cancellation.BVC(),
-        ),
-    )
-
-    # Ensure the session TTS voice matches the assistant's voice spec
-    try:
-        tts = getattr(session, "tts", None)
-        if tts is not None:
-            maybe = getattr(tts, "set_voice", None)
-            if maybe is not None:
-                if asyncio.iscoroutinefunction(maybe):
-                    await maybe(assistant.VOICE_GM)
-                else:
-                    await asyncio.to_thread(maybe, assistant.VOICE_GM)
-    except Exception:
-        pass
-
-    # Join the room and connect to the user
     await ctx.connect()
 
 
 if __name__ == "__main__":
-    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint, prewarm_fnc=prewarm))
+    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint, prewarm_fnc=prewarm)) 

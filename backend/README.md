@@ -92,6 +92,14 @@ Next, run this command to speak to your agent directly in your terminal:
 uv run python src/agent.py console
 ```
 
+Tip: By default this project prefers the ecommerce catalog `backend/shared-data/ecommerce_catalog.json` if it exists. You can override which catalog is loaded by setting an environment variable `PREFERRED_CATALOG` to the path of the catalog you want to load.
+
+PowerShell example:
+```powershell
+$env:PREFERRED_CATALOG = 'backend/shared-data/ecommerce_catalog.json'
+uv run python src/agent.py console
+```
+
 To run the agent for use with a frontend or telephony, use the `dev` command:
 
 ```console

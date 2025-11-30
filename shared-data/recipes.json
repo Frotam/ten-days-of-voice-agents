@@ -1,64 +1,203 @@
 {
-  "recipes": [
+  "store": {
+    "name": "StyleHub Fashion Store",
+    "description": "A sample clothing catalog with hoodies, t-shirts, pants, socks, blazers and more for testing the Shopping Assistant"
+  },
+  "items": [
     {
-      "dish": "peanut butter sandwich",
-      "items": ["bread_white", "peanut_butter"],
-      "quantities": [1, 1],
-      "description": "Classic peanut butter sandwich"
+      "id": "hoodie_grey",
+      "name": "Casual Hoodie (Grey)",
+      "category": "Hoodies",
+      "price": 29.99,
+      "currency": "USD",
+      "unit": "each",
+      "size": "M",
+      "color": "grey",
+      "description": "Soft cotton-blend hoodie perfect for everyday wear",
+      "tags": ["hoodie", "winterwear", "casual"],
+      "attributes": {"material": "cotton-blend"}
     },
     {
-      "dish": "whole wheat peanut butter sandwich",
-      "items": ["bread_whole_wheat", "peanut_butter"],
-      "quantities": [1, 1],
-      "description": "Healthier peanut butter sandwich on whole wheat"
+      "id": "hoodie_blue",
+      "name": "Casual Hoodie (Blue)",
+      "category": "Hoodies",
+      "price": 29.99,
+      "currency": "USD",
+      "unit": "each",
+      "size": "L",
+      "color": "blue",
+      "description": "Warm and comfortable hoodie",
+      "tags": ["hoodie", "casual"],
+      "attributes": {"material": "cotton-blend"}
     },
     {
-      "dish": "spaghetti with marinara sauce",
-      "items": ["pasta", "pasta_sauce"],
-      "quantities": [1, 1],
-      "description": "Classic spaghetti with marinara sauce"
+      "id": "hoodie_red",
+      "name": "Casual Hoodie (Red)",
+      "category": "Hoodies",
+      "price": 29.99,
+      "currency": "USD",
+      "unit": "each",
+      "size": "L",
+      "color": "red",
+      "description": "Stylish hoodie with soft touch",
+      "tags": ["hoodie", "fashion"],
+      "attributes": {"material": "cotton-blend"}
     },
     {
-      "dish": "spaghetti for two",
-      "items": ["pasta", "pasta_sauce"],
-      "quantities": [2, 2],
-      "description": "Spaghetti for two people"
+      "id": "tee_white",
+      "name": "Classic Tee (White)",
+      "category": "T-Shirts",
+      "price": 14.99,
+      "currency": "USD",
+      "unit": "each",
+      "size": "M",
+      "color": "white",
+      "description": "Soft 100% cotton t-shirt for daily wear",
+      "tags": ["tshirt", "casual"],
+      "attributes": {"material": "100% cotton"}
     },
     {
-      "dish": "pasta dinner",
-      "items": ["pasta", "pasta_sauce", "chicken_breast"],
-      "quantities": [1, 1, 0.5],
-      "description": "Pasta with marinara and grilled chicken"
+      "id": "tee_black",
+      "name": "Classic Tee (Black)",
+      "category": "T-Shirts",
+      "price": 14.99,
+      "currency": "USD",
+      "unit": "each",
+      "size": "M",
+      "color": "black",
+      "description": "Comfortable and breathable black tee",
+      "tags": ["tshirt", "casual"],
+      "attributes": {"material": "100% cotton"}
     },
     {
-      "dish": "caprese salad",
-      "items": ["tomato", "cheddar_cheese", "olive_oil", "lettuce"],
-      "quantities": [2, 0.5, 0.5, 1],
-      "description": "Fresh caprese salad with tomato, cheese, and olive oil"
+      "id": "tee_blue",
+      "name": "Everyday Tee (Blue)",
+      "category": "T-Shirts",
+      "price": 16.99,
+      "currency": "USD",
+      "unit": "each",
+      "size": "L",
+      "color": "blue",
+      "description": "Soft blue t-shirt for casual outings",
+      "tags": ["tshirt", "fashion"],
+      "attributes": {"material": "cotton-polyester"}
     },
     {
-      "dish": "breakfast for two",
-      "items": ["eggs", "milk", "bread_white"],
-      "quantities": [1, 1, 1],
-      "description": "Eggs, milk, and toast for two people"
+      "id": "pants_jeans",
+      "name": "Straight Fit Jeans",
+      "category": "Pants",
+      "price": 49.99,
+      "currency": "USD",
+      "unit": "each",
+      "size": "32",
+      "color": "dark blue",
+      "description": "Classic denim jeans",
+      "tags": ["pants", "jeans"],
+      "attributes": {"material": "denim"}
     },
     {
-      "dish": "healthy breakfast",
-      "items": ["yogurt", "orange_juice", "bread_whole_wheat"],
-      "quantities": [1, 1, 1],
-      "description": "Yogurt, fresh orange juice, and whole wheat toast"
+      "id": "pants_chinos",
+      "name": "Comfort Chinos (Khaki)",
+      "category": "Pants",
+      "price": 39.99,
+      "currency": "USD",
+      "unit": "each",
+      "size": "32",
+      "color": "khaki",
+      "description": "Smart-casual chinos for work and outings",
+      "tags": ["pants", "chinos"],
+      "attributes": {"material": "cotton-stretch"}
     },
     {
-      "dish": "quick snack",
-      "items": ["chips", "cookies"],
-      "quantities": [1, 1],
-      "description": "Snack pack with chips and cookies"
+      "id": "pants_joggers",
+      "name": "Relax Fit Joggers",
+      "category": "Pants",
+      "price": 24.99,
+      "currency": "USD",
+      "unit": "each",
+      "size": "M",
+      "color": "black",
+      "description": "Comfortable black joggers ideal for workouts",
+      "tags": ["pants", "joggers"],
+      "attributes": {"material": "polyester-cotton"}
     },
     {
-      "dish": "movie night",
-      "items": ["pizza_margherita", "chips", "cookies"],
-      "quantities": [1, 1, 1],
-      "description": "Pizza night with snacks"
+      "id": "shorts_casual",
+      "name": "Casual Shorts (Grey)",
+      "category": "Shorts",
+      "price": 19.99,
+      "currency": "USD",
+      "unit": "each",
+      "size": "L",
+      "color": "grey",
+      "description": "Light and comfy casual shorts",
+      "tags": ["shorts", "casual"],
+      "attributes": {"material": "cotton"}
+    },
+    {
+      "id": "socks_pack",
+      "name": "Everyday Socks (3-pack)",
+      "category": "Socks",
+      "price": 9.99,
+      "currency": "USD",
+      "unit": "pack",
+      "size": "free size",
+      "color": "assorted",
+      "description": "Soft cotton-blend socks pack",
+      "tags": ["socks", "essentials"],
+      "attributes": {"count": 3, "material": "cotton-blend"}
+    },
+    {
+      "id": "blazer_black",
+      "name": "Formal Blazer (Black)",
+      "category": "Blazers",
+      "price": 89.99,
+      "currency": "USD",
+      "unit": "each",
+      "size": "40",
+      "color": "black",
+      "description": "Elegant formal blazer for office and events",
+      "tags": ["blazer", "formalwear"],
+      "attributes": {"material": "wool-blend"}
+    },
+    {
+      "id": "blazer_grey",
+      "name": "Classic Grey Blazer",
+      "category": "Blazers",
+      "price": 89.99,
+      "currency": "USD",
+      "unit": "each",
+      "size": "40",
+      "color": "grey",
+      "description": "Stylish slim-fit grey blazer",
+      "tags": ["blazer", "smartwear"],
+      "attributes": {"material": "wool-blend"}
+    },
+    {
+      "id": "jacket_black",
+      "name": "Winter Jacket (Black)",
+      "category": "Jackets",
+      "price": 119.99,
+      "currency": "USD",
+      "unit": "each",
+      "size": "L",
+      "color": "black",
+      "description": "Warm insulated winter jacket",
+      "tags": ["jacket", "winterwear"],
+      "attributes": {"material": "polyester", "insulation": "synthetic"}
+    },
+    {
+      "id": "tracks_black",
+      "name": "Athletic Track Pants (Black)",
+      "category": "Pants",
+      "price": 22.99,
+      "currency": "USD",
+      "unit": "each",
+      "size": "L",
+      "color": "black",
+      "description": "Comfortable track pants for sports and daily wear",
+      "tags": ["tracks", "sportswear"],
+      "attributes": {"material": "polyester"}
     }
   ]
 }

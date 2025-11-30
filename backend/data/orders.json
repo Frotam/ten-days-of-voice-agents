@@ -1,0 +1,64 @@
+[
+  {
+    "id": "ORD20251130194516d33b",
+    "items": [
+      {
+        "product_id": "tee_blue",
+        "name": "Everyday Tee (Blue)",
+        "quantity": 1,
+        "unit_price": 16
+      }
+    ],
+    "total": 16,
+    "currency": "USD",
+    "created_at": "2025-11-30T19:45:16.150291"
+  },
+  {
+    "id": "ORD20251130195052869e",
+    "items": [
+      {
+        "product_id": "tee_black",
+        "name": "Classic Tee (Black)",
+        "quantity": 1,
+        "unit_price": 499
+      }
+    ],
+    "total": 499,
+    "currency": "INR",
+    "created_at": "2025-11-30T19:50:52.737195"
+  },
+  {
+    "id": "ORD2025113019561705df",
+    "items": [
+      {
+        "product_id": "tee_black",
+        "name": "Classic Tee (Black)",
+        "quantity": 1,
+        "unit_price": 499
+      }
+    ],
+    "total": 499,
+    "currency": "INR",
+    "created_at": "2025-11-30T19:56:17.052617"
+  },
+  {
+    "id": "ORD202511302011027016",
+    "items": [
+      {
+        "product_id": "shorts_casual_m",
+        "name": "Casual Shorts (Grey, M)",
+        "quantity": 1,
+        "unit_price": 699
+      },
+      {
+        "product_id": "tee_black_l",
+        "name": "Classic Tee (Black, L)",
+        "quantity": 1,
+        "unit_price": 499
+      }
+    ],
+    "total": 1198,
+    "currency": "INR",
+    "created_at": "2025-11-30T20:11:02.052038"
+  }
+]

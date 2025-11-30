@@ -16,8 +16,8 @@ export function AdventurePanel({ className = '' }: { className?: string }) {
 
   const onRestart = async () => {
     try {
-      // Send a restart chat message to the assistant. The GM agent will receive this message and can respond accordingly.
-      await send?.('Restart story');
+      // Send a restart chat message to the assistant. The Shopping Assistant can respond accordingly.
+      await send?.('Restart shopping');
     } catch (e) {
       console.warn('Failed to trigger restart', e);
     }
@@ -29,7 +29,7 @@ export function AdventurePanel({ className = '' }: { className?: string }) {
       className={`pointer-events-auto fixed bottom-20 right-4 z-50 w-80 max-h-[60vh] overflow-auto rounded-lg bg-muted p-3 shadow-lg ${className}`}
     >
       <div className="flex items-center justify-between pb-2">
-        <h3 className="text-sm font-semibold">Adventure</h3>
+        <h3 className="text-sm font-semibold">Shop</h3>
         <button
           title="Restart the story"
           onClick={onRestart}
@@ -42,7 +42,7 @@ export function AdventurePanel({ className = '' }: { className?: string }) {
 
       <div className="space-y-3">
         <section>
-          <h4 className="text-xs text-muted-foreground">Game Master</h4>
+          <h4 className="text-xs text-muted-foreground">Assistant</h4>
           <ul className="mt-2 space-y-1">
             {gmMessages.length === 0 && <li className="text-xs text-muted-foreground">No messages yet.</li>}
             {gmMessages.map((m) => (
@@ -53,7 +53,7 @@ export function AdventurePanel({ className = '' }: { className?: string }) {
                 message={m.message}
                 messageOrigin={'remote'}
                 hasBeenEdited={false}
-                name={m.from?.identity ?? 'Game Master'}
+                name={m.from?.identity ?? 'Assistant'}
                 className="text-sm"
               />
             ))}
