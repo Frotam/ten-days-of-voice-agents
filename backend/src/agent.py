@@ -6,6 +6,7 @@ import asyncio
 from typing import Optional, List, Dict
 
 from dotenv import load_dotenv
+import random
 
 # LiveKit framework and plugins
 from livekit.agents import (
@@ -28,32 +29,186 @@ from livekit.plugins.turn_detector.multilingual import MultilingualModel
 logger = logging.getLogger("agent")
 
 load_dotenv(".env.local")
-class Assistant(Agent):
-    def __init__(self) -> None:
-        # Food ordering voice
-        self.VOICE_FRIENDLY = {"voice_id": "Alicia", "style": "Friendly", "model": "Falcon"}
+class ImprovHostAgent(Agent):
+    """Agent that runs the 'Improv Battle' single-player improv game.
 
-        super().__init__(
-            instructions=(
-                "You are a friendly, helpful food and grocery ordering assistant for FreshMart.\n"
-                "Help customers browse the catalog, add items to their cart, handle special requests like 'ingredients for X', and place orders.\n"
-                "Be conversational, confirm cart changes, and suggest items when appropriate.\n"
-                "When the customer is done, finalize their order and place it.\n"
-                "Never push items; let them browse at their own pace."
-            )
+    It exposes a small in-memory `improv_state` object that tracks player name,
+    rounds, phases, and reactions. The agent plays the role of a TV improv host
+    and uses a set of built-in scenarios and templated reactions to keep audio-first
+    gameplay snappy and varied.
+    """
+
+    SCENARIOS = [
+        "You are a barista who has to tell a customer that their latte is actually a portal to another dimension.",
+        "You are a time-travelling tour guide explaining modern smartphones to someone from the 1800s.",
+        "You are a restaurant waiter who must calmly tell a customer that their order has escaped the kitchen.",
+        "You are a customer trying to return an obviously cursed object to a very skeptical shop owner.",
+        "You are an astronaut trying to sell souvenirs from Earth to a friendly alien tourist.",
+        "You are a weather reporter announcing a surprise event: raining rubber ducks across the city.",
+    ]
+
+    def __init__(self) -> None:
+        host_instructions = (
+            "You are the host of a TV improv show called 'Improv Battle'.\n"
+            "Style: high-energy, witty, and clear about rules. Mix teasing, praise, and constructive critique.\n"
+            "Introduce the show, run N rounds (default 3), set scenarios, prompt the player to improvise, listen for 'End scene' or an explicit stop, then react.\n"
+            "Maintain an `improv_state` on the agent instance with keys: player_name, current_round, max_rounds, rounds, phase.\n"
+            "Phases: intro | awaiting_improv | reacting | done.\n"
+            "When reacting, randomly choose tone: supportive, neutral, or mildly critical (never abusive). Keep reactions short and specific, and store them in improv_state['rounds'].\n"
+            "When the game finishes, provide a short closing summary that highlights the player's strengths and specific moments.\n"
+            "If the user says 'stop game' or 'end show', confirm and end gracefully."
         )
 
-        # Food ordering state
-        self.catalog: Dict = {}
-        self.recipes: Dict = {}
-        self.cart: Dict[str, Dict] = {}  # item_id -> {item_obj, quantity}
-        self.orders_file = os.path.join(os.getcwd(), "shared-data", "orders.json")
-        self.catalog_file = os.path.join(os.getcwd(), "shared-data", "food_catalog.json")
-        self.recipes_file = os.path.join(os.getcwd(), "shared-data", "recipes.json")
+        super().__init__(instructions=host_instructions)
 
-        # Load catalog and recipes
-        self._load_catalog()
-        self._load_recipes()
+        # Voice preference for the host (can be swapped at runtime)
+        self.VOICE_HOST = {"voice_id": "Alicia", "style": "Energetic", "model": "Falcon"}
+
+        # In-memory session state for the improv game
+        self.improv_state: Dict = {
+            "player_name": None,
+            "current_round": 0,
+            "max_rounds": 3,
+            "rounds": [],
+            "phase": "idle",  # idle | intro | awaiting_improv | reacting | done
+        }
+
+    def _pick_scenario(self) -> str:
+        return random.choice(self.SCENARIOS)
+
+    def _make_round(self, scenario: str) -> Dict:
+        return {"scenario": scenario, "player_lines": [], "host_reaction": None}
+
+    @function_tool
+    async def start_game(self, context: RunContext, player_name: Optional[str] = None, max_rounds: int = 3):
+        """Start an improv game for a player. Sets name and initializes rounds."""
+        if player_name:
+            self.improv_state["player_name"] = player_name.strip()
+        else:
+            # Try to extract name from context if available, otherwise default
+            if not self.improv_state.get("player_name"):
+                self.improv_state["player_name"] = "Contestant"
+
+        self.improv_state["max_rounds"] = max(1, int(max_rounds))
+        self.improv_state["current_round"] = 0
+        self.improv_state["rounds"] = []
+        self.improv_state["phase"] = "intro"
+
+        # Prepare first scenario
+        scenario = self._pick_scenario()
+        self.improv_state["rounds"].append(self._make_round(scenario))
+        self.improv_state["phase"] = "awaiting_improv"
+
+        intro_text = (
+            f"Welcome to Improv Battle, {self.improv_state['player_name']}! We'll do {self.improv_state['max_rounds']} rounds. "
+            "I'll set the scene, you play it, and say 'End scene' when you're done. Let's begin."
+        )
+
+        prompt_text = f"Round 1: {scenario} Start improvising now."
+
+        return {"status": "ok", "intro": intro_text, "prompt": prompt_text, "state": self.improv_state}
+
+    @function_tool
+    async def submit_improv(self, context: RunContext, text: str, end_scene: bool = False):
+        """Submit player utterance text. If end_scene True (or heuristic), produce a host reaction and advance the game."""
+        state = self.improv_state
+        if state["phase"] in ["idle", "done"]:
+            return {"status": "error", "message": "Game not running. Call start_game first."}
+
+        # Append player text to current round
+        cr = state["current_round"]
+        # If no rounds yet, create one
+        if not state["rounds"]:
+            scenario = self._pick_scenario()
+            state["rounds"].append(self._make_round(scenario))
+
+        current = state["rounds"][cr]
+        current["player_lines"].append(text)
+
+        # Simple end-scene heuristics: explicit flag or phrase
+        normalized = (text or "").strip().lower()
+        if end_scene or normalized.endswith("end scene") or normalized in ("ok", "okay", "end", "that's it"):
+            # Produce a reaction
+            reaction = self._generate_host_reaction(current["scenario"], current["player_lines"]) 
+            current["host_reaction"] = reaction
+
+            # Move to reacting briefly, then next round or done
+            state["phase"] = "reacting"
+
+            # Advance counters
+            state["current_round"] += 1
+            if state["current_round"] >= state.get("max_rounds", 3):
+                state["phase"] = "done"
+                summary = self._make_closing_summary()
+                return {"status": "ok", "reaction": reaction, "state": state, "summary": summary}
+            else:
+                # prepare next scenario
+                next_scenario = self._pick_scenario()
+                state["rounds"].append(self._make_round(next_scenario))
+                state["phase"] = "awaiting_improv"
+                prompt = f"Next round: {next_scenario} Start when ready."
+                return {"status": "ok", "reaction": reaction, "next_prompt": prompt, "state": state}
+
+        # Otherwise still awaiting more improv
+        state["phase"] = "awaiting_improv"
+        return {"status": "ok", "message": "Recorded line.", "state": state}
+
+    @function_tool
+    async def get_state(self, context: RunContext):
+        return {"state": self.improv_state}
+
+    @function_tool
+    async def stop_game(self, context: RunContext, confirm: bool = False):
+        """Handle early exit: confirm True to end immediately, otherwise ask confirmation."""
+        if not confirm:
+            return {"status": "confirm", "message": "Do you want to end the show now? Say 'yes' to confirm."}
+        self.improv_state["phase"] = "done"
+        summary = self._make_closing_summary()
+        return {"status": "ok", "summary": summary}
+
+    def _generate_host_reaction(self, scenario: str, player_lines: List[str]) -> str:
+        """Create a short, varied reaction using templates and a chosen tone."""
+        tone = random.choice(["supportive", "neutral", "mildly_critical"])
+        last_line = (player_lines[-1] if player_lines else "").strip()
+
+        if tone == "supportive":
+            templates = [
+                "Brilliant! That was delightful — I loved the choice of detail about '{snippet}'.",
+                "Fantastic energy, especially when you said '{snippet}'. Really sold the bit!",
+                "Hilarious. You leaned into the character and it paid off — great tempo."
+            ]
+        elif tone == "neutral":
+            templates = [
+                "Solid work — you set the scene clearly. You could try one more character beat next time.",
+                "Nice attempt; the image of the scene was clear. Consider stretching the moment a touch more.",
+                "That worked. I got the premise — maybe pick one choice to commit to even more."
+            ]
+        else:
+            templates = [
+                "Not bad, but that felt a bit rushed — try to slow down and savor each choice.",
+                "You had a funny idea, but it landed a little flat. Try exaggerating one detail next time.",
+                "Good bones, could use stronger character choices to make the scene sing."
+            ]
+
+        snippet = (last_line[:60] + "...") if last_line and len(last_line) > 60 else last_line or "that moment"
+        reaction = random.choice(templates).format(snippet=snippet)
+        # Always add a short transition line
+        transition = " Ready for the next one." if self.improv_state["current_round"] + 1 < self.improv_state.get("max_rounds", 3) else " That's the final bell!"
+        return f"{reaction}{transition}"
+
+    def _make_closing_summary(self) -> str:
+        rounds = self.improv_state.get("rounds", [])
+        highlights = []
+        for r in rounds:
+            if r.get("player_lines"):
+                highlights.append(r.get("player_lines")[-1])
+        sample = (highlights[0] if highlights else "your performances")
+        summary = (
+            f"Thanks for playing, {self.improv_state.get('player_name') or 'player'}! "
+            f"You showed strong imagination and willingness to commit — especially in the bit about '{sample}'. "
+            "You tended to favor quick jokes and vivid images. Keep pushing character choices and timing. Great job!"
+        )
+        return summary
 
     def _load_catalog(self):
         try:
@@ -440,8 +595,8 @@ async def entrypoint(ctx: JobContext):
     # await avatar.start(session, room=ctx.room)
 
     # Start the session, which initializes the voice pipeline and warms up the models
-    # Instantiate the food ordering assistant
-    assistant = Assistant()
+    # Instantiate the Improv host agent
+    assistant = ImprovHostAgent()
 
     await session.start(
         agent=assistant,
